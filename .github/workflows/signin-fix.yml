@@ -1,0 +1,75 @@
+name: Sign-in fix build
+
+# Takes the official LiveContainer+SideStore nightly, adds SignInFix.dylib and publishes a release.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  push:
+    branches: [main]
+    paths: ['signinfix/**', '.github/workflows/signin-fix.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: signin-fix
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: LiveContainer/LiveContainer
+      IPA: LiveContainer+SideStore-SignInFix.ipa
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the official IPA
+        id: upstream
+        run: |
+          gh release download nightly --repo "$UPSTREAM" -p 'LiveContainer+SideStore.ipa' -O official.ipa
+          upstream=$(shasum -a 256 official.ipa | cut -c1-8)
+          addon=$(git log -1 --format=%h -- signinfix)
+          tag="signinfix-$upstream-$addon"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.upstream.outputs.exists != 'true'
+        run: signinfix/tests/run.sh
+
+      - name: Build the add-on
+        if: steps.upstream.outputs.exists != 'true'
+        run: |
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -fobjc-arc -dynamiclib -O2 -Wall -Werror \
+            -install_name @loader_path/SignInFix.dylib signinfix/SignInFix.m signinfix/IdentitySearch.m \
+            -framework Foundation -framework Security -framework UIKit -o SignInFix.dylib
+          codesign -f -s - SignInFix.dylib
+
+      - name: Patch the IPA
+        if: steps.upstream.outputs.exists != 'true'
+        run: |
+          python3 signinfix/build.py official.ipa SignInFix.dylib "$IPA"
+          unzip -Z1 "$IPA" | grep -qx 'Payload/LiveContainer.app/Frameworks/SideStoreApp.framework/SignInFix.dylib'
+          if unzip -Z1 "$IPA" | grep -qi 'identity.plist'; then echo "an identity must never be published" >&2; exit 1; fi
+
+      - name: Publish
+        if: steps.upstream.outputs.exists != 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          version=$(unzip -p "$IPA" 'Payload/LiveContainer.app/Frameworks/SideStoreApp.framework/Info.plist' | plutil -extract CFBundleShortVersionString raw -)
+          {
+            echo "Official LiveContainer nightly (sha256 ${{ steps.upstream.outputs.upstream }}..., SideStore $version) plus SignInFix."
+            echo
+            echo "Install or update: see https://github.com/$GITHUB_REPOSITORY/tree/main/signinfix#readme"
+            echo
+            echo "SHA-256: $(shasum -a 256 "$IPA" | cut -d' ' -f1)"
+          } > notes.md
+          gh release create "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "LiveContainer+SideStore sign-in fix (SideStore $version)" --notes-file notes.md --latest

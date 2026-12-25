@@ -1,3 +1,5 @@
+> **This fork builds LiveContainer+SideStore with a SideStore sign-in fix.** See [signinfix/README.md](signinfix/README.md) and [Releases](../../releases/latest). Everything below is the upstream README.
+
 <div align="center">
    <img width="217" height="217" src="./screenshots/livecontainer_icon.png" alt="Logo">
 </div>
