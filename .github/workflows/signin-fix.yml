@@ -18,7 +18,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Intel: the arm64 macOS pool often never picks jobs up. The add-on is cross-compiled for arm64.
+    runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
       UPSTREAM: LiveContainer/LiveContainer
